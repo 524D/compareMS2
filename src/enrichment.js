@@ -51,12 +51,47 @@ function logChoose(n, k) {
     return logFactorial(n) - logFactorial(k) - logFactorial(n - k);
 }
 
-function hypergeometricPMF(k, row1, row2, col1) {
+function logHypergeometricPMF(k, row1, row2, col1) {
     const total = row1 + row2;
     if (k < 0 || k > row1 || col1 - k < 0 || col1 - k > row2) {
-        return 0.0;
+        return -Infinity;
     }
-    return Math.exp(logChoose(row1, k) + logChoose(row2, col1 - k) - logChoose(total, col1));
+    return logChoose(row1, k) + logChoose(row2, col1 - k) - logChoose(total, col1);
+}
+
+function hypergeometricPMF(k, row1, row2, col1) {
+    const logPMF = logHypergeometricPMF(k, row1, row2, col1);
+    return Number.isFinite(logPMF) ? Math.exp(logPMF) : 0.0;
+}
+
+const LOG_SUM_EXP_CUTOFF = -40.0;
+
+function addLogProb(acc, logVal) {
+    if (!Number.isFinite(logVal)) {
+        return;
+    }
+    if (acc.maxLog === -Infinity) {
+        acc.maxLog = logVal;
+        acc.sum = 1.0;
+        return;
+    }
+    if (logVal > acc.maxLog) {
+        const diff = acc.maxLog - logVal;
+        acc.sum = (diff > LOG_SUM_EXP_CUTOFF ? acc.sum * Math.exp(diff) : 0.0) + 1.0;
+        acc.maxLog = logVal;
+    } else {
+        const diff = logVal - acc.maxLog;
+        if (diff > LOG_SUM_EXP_CUTOFF) {
+            acc.sum += Math.exp(diff);
+        }
+    }
+}
+
+function finalizeLogSum(acc) {
+    if (acc.maxLog === -Infinity || acc.sum <= 0) {
+        return -Infinity;
+    }
+    return Math.min(0.0, acc.maxLog + Math.log(acc.sum));
 }
 
 function clamp01(val) {
@@ -80,8 +115,9 @@ function toNonNegInt(val) {
  *   Category  |   a     |     b     |  row1 = a + b
  *   Other     |   c     |     d     |  row2 = c + d
  *
- * Returns pPoint, pLess ("less"), pGreater ("greater" / enrichment),
- * pTwoSided, oddsRatio, and foldEnrichment.
+ * Accumulates hypergeometric tails in natural-log space (avoiding IEEE-754
+ * double underflow saturation below 5e-324) and returns linear p-values,
+ * log10 p-values, uncapped negLog10P, odds ratios, and foldEnrichment.
  */
 function fisherExactTest(aRaw, bRaw, cRaw, dRaw) {
     const a = toNonNegInt(aRaw);
@@ -92,52 +128,76 @@ function fisherExactTest(aRaw, bRaw, cRaw, dRaw) {
     const row1 = a + b;
     const row2 = c + d;
     const col1 = a + c;
+    const col2 = b + d;
     const total = row1 + row2;
 
-    if (total === 0 || row1 === 0 || row2 === 0) {
+    if (total === 0 || row1 === 0 || row2 === 0 || col1 === 0 || col2 === 0) {
+        const degenerateRows = total === 0 || row1 === 0 || row2 === 0;
         return {
             pPoint: 1.0,
             pLess: 1.0,
             pGreater: 1.0,
             pTwoSided: 1.0,
+            log10PLess: 0.0,
+            log10PGreater: 0.0,
+            log10PTwoSided: 0.0,
+            negLog10P: 0.0,
             oddsRatio: 1.0,
             oddsRatioHA: 1.0,
-            foldEnrichment: 1.0,
+            foldEnrichment: degenerateRows ? 1.0 : (col1 === 0 ? 0.0 : 1.0),
         };
     }
 
     const kMin = Math.max(0, col1 - row2);
     const kMax = Math.min(row1, col1);
-    const pPoint = clamp01(hypergeometricPMF(a, row1, row2, col1));
+    const logPPoint = logHypergeometricPMF(a, row1, row2, col1);
+    const pPoint = Number.isFinite(logPPoint) ? clamp01(Math.exp(logPPoint)) : 0.0;
 
-    let pLess = 0.0;
-    let pGreater = 0.0;
-    let pTwoSided = 0.0;
-    const twoSidedThreshold = pPoint * (1.0 + 1e-7);
+    const accLess = { maxLog: -Infinity, sum: 0.0 };
+    const accGreater = { maxLog: -Infinity, sum: 0.0 };
+    const accTwoSided = { maxLog: -Infinity, sum: 0.0 };
+    const twoSidedLogThreshold = logPPoint + 1e-7;
 
     for (let k = kMin; k <= kMax; k++) {
-        const pmf = hypergeometricPMF(k, row1, row2, col1);
+        const logPMF = logHypergeometricPMF(k, row1, row2, col1);
         if (k <= a) {
-            pLess += pmf;
+            addLogProb(accLess, logPMF);
         }
         if (k >= a) {
-            pGreater += pmf;
+            addLogProb(accGreater, logPMF);
         }
-        if (pmf <= twoSidedThreshold) {
-            pTwoSided += pmf;
+        if (logPMF <= twoSidedLogThreshold) {
+            addLogProb(accTwoSided, logPMF);
         }
     }
+
+    const logPLess = finalizeLogSum(accLess);
+    const logPGreater = finalizeLogSum(accGreater);
+    const logPTwoSided = finalizeLogSum(accTwoSided);
+
+    const pLess = Number.isFinite(logPLess) ? clamp01(Math.exp(logPLess)) : 0.0;
+    const pGreater = Number.isFinite(logPGreater) ? clamp01(Math.exp(logPGreater)) : 0.0;
+    const pTwoSided = Number.isFinite(logPTwoSided) ? clamp01(Math.exp(logPTwoSided)) : 0.0;
+
+    const log10PLess = Number.isFinite(logPLess) ? Math.min(0.0, logPLess / Math.LN10) : 0.0;
+    const log10PGreater = Number.isFinite(logPGreater) ? Math.min(0.0, logPGreater / Math.LN10) : 0.0;
+    const log10PTwoSided = Number.isFinite(logPTwoSided) ? Math.min(0.0, logPTwoSided / Math.LN10) : 0.0;
+    const negLog10P = Math.round(Math.max(0.0, -log10PGreater) * 10000) / 10000;
 
     const oddsRatio = b * c === 0 ? (a * d > 0 ? Infinity : 1.0) : (a * d) / (b * c);
     const hasZeroCell = a === 0 || b === 0 || c === 0 || d === 0;
     const oddsRatioHA = hasZeroCell ? ((a + 0.5) * (d + 0.5)) / ((b + 0.5) * (c + 0.5)) : oddsRatio;
-    const foldEnrichment = col1 === 0 ? 0.0 : (a / row1) / (col1 / total);
+    const foldEnrichment = (a / row1) / (col1 / total);
 
     return {
         pPoint,
-        pLess: clamp01(pLess),
-        pGreater: clamp01(pGreater),
-        pTwoSided: clamp01(pTwoSided),
+        pLess,
+        pGreater,
+        pTwoSided,
+        log10PLess,
+        log10PGreater,
+        log10PTwoSided,
+        negLog10P,
         oddsRatio,
         oddsRatioHA,
         foldEnrichment,
@@ -164,6 +224,32 @@ function benjaminiHochberg(pValues) {
         const raw = Math.min(1.0, (indexed[rankIdx].p * m) / (rankIdx + 1));
         minRunning = Math.min(minRunning, raw);
         adjusted[indexed[rankIdx].idx] = clamp01(minRunning);
+    }
+    return adjusted;
+}
+
+/**
+ * Benjamini-Hochberg step-up FDR adjustment directly in log10(p) space,
+ * preserving ranking and resolution below IEEE-754 double underflow (5e-324).
+ */
+function benjaminiHochbergLog10(log10PValues) {
+    const m = log10PValues.length;
+    if (m === 0) {
+        return [];
+    }
+    const log10M = Math.log10(m);
+    const indexed = log10PValues.map((lp, idx) => ({
+        idx,
+        lp: Number.isFinite(lp) ? Math.min(0.0, lp) : 0.0,
+    }));
+    indexed.sort((x, y) => x.lp - y.lp);
+
+    const adjusted = new Array(m);
+    let minRunning = 0.0;
+    for (let rankIdx = m - 1; rankIdx >= 0; rankIdx--) {
+        const raw = Math.min(0.0, indexed[rankIdx].lp + log10M - Math.log10(rankIdx + 1));
+        minRunning = Math.min(minRunning, raw);
+        adjusted[indexed[rankIdx].idx] = Math.min(0.0, minRunning);
     }
     return adjusted;
 }
@@ -198,10 +284,11 @@ function computeLibraryEnrichment(speciesItems) {
 
     const fdrGreater = benjaminiHochberg(rawTests.map((entry) => entry.test.pGreater));
     const fdrTwoSided = benjaminiHochberg(rawTests.map((entry) => entry.test.pTwoSided));
+    const log10FDRGreater = benjaminiHochbergLog10(rawTests.map((entry) => entry.test.log10PGreater));
+    const log10FDRTwoSided = benjaminiHochbergLog10(rawTests.map((entry) => entry.test.log10PTwoSided));
 
     return rawTests.map((entry, idx) => {
         const pGreater = entry.test.pGreater;
-        const negLog10P = Math.round(-Math.log10(Math.max(pGreater, 1e-300)) * 10000) / 10000;
         return {
             ...entry.row.item,
             enrichment: {
@@ -218,9 +305,14 @@ function computeLibraryEnrichment(speciesItems) {
                 pGreater,
                 pLess: entry.test.pLess,
                 pTwoSided: entry.test.pTwoSided,
+                log10PGreater: entry.test.log10PGreater,
+                log10PLess: entry.test.log10PLess,
+                log10PTwoSided: entry.test.log10PTwoSided,
                 fdrGreater: fdrGreater[idx],
                 fdrTwoSided: fdrTwoSided[idx],
-                negLog10P,
+                log10FDRGreater: log10FDRGreater[idx],
+                log10FDRTwoSided: log10FDRTwoSided[idx],
+                negLog10P: entry.test.negLog10P,
             },
         };
     });
@@ -259,6 +351,7 @@ function enrichmentToTSV(distanceMap) {
         'fdr_enrich',
         'p_deplete_less',
         'p_two_sided',
+        'neg_log10_p',
     ].join('\t');
 
     if (!Array.isArray(distanceMap) || distanceMap.length === 0) {
@@ -283,6 +376,7 @@ function enrichmentToTSV(distanceMap) {
             formatNumberForTSV(enr.fdrGreater),
             formatNumberForTSV(enr.pLess),
             formatNumberForTSV(enr.pTwoSided),
+            formatNumberForTSV(enr.negLog10P),
         ].join('\t');
     });
 
@@ -292,9 +386,11 @@ function enrichmentToTSV(distanceMap) {
 module.exports = {
     logFactorial,
     logChoose,
+    logHypergeometricPMF,
     hypergeometricPMF,
     fisherExactTest,
     benjaminiHochberg,
+    benjaminiHochbergLog10,
     computeLibraryEnrichment,
     enrichmentToTSV,
 };

@@ -185,13 +185,17 @@ an unknown sample.
 
 On the `dev` branch, `spectra2species` also computes one-sided and two-sided **Fisher's Exact Test**
 enrichment analysis (`src/enrichment.js`, using a cached log-factorial table with Lanczos `logGamma`
-fallback for large counts, exact hypergeometric PMFs over 2×2 contingency tables, and Benjamini-Hochberg
-step-up FDR adjustment) across all library categories (`a` = matched spectra in category, `b` = unmatched
+fallback for large counts, log-space hypergeometric tail summation via running log-sum-exp so
+`-log10(p)` remains uncapped and underflowed `p < 5e-324` values display exact `e-<exp>` scientific
+notation instead of saturating at `300`, and Benjamini-Hochberg step-up FDR adjustment in both linear
+and log10 space) across all library categories (`a` = matched spectra in category, `b` = unmatched
 spectra in category, `c` = matched spectra across other categories, `d` = unmatched spectra across other
-categories). Alongside the exact **Odds Ratio** (which can be `Inf` when a category has `0` unmatched
-spectra), the table and TSV export include a Haldane–Anscombe continuity-corrected odds ratio (**OR (HA)** /
-`odds_ratio_ha`, adding `0.5` to all cells when any cell is `0`). The main process (`src/main-spectra2species.js`)
-pools `nrGtCutoff` and filter-eligible compared spectrum counts per category (`datasetACompared` +
+categories). Degenerate empty-column tables (`a + c == 0` or `b + d == 0`) are guarded to neutral
+`oddsRatio = oddsRatioHA = 1.0`. Alongside the exact **Odds Ratio** (which can be `Inf` when a category
+has `0` unmatched spectra), the table and TSV export include a Haldane–Anscombe continuity-corrected odds
+ratio (**OR (HA)** / `odds_ratio_ha`, adding `0.5` to all cells when any cell is `0` on non-degenerate
+tables) plus the uncapped `neg_log10_p` column. The main process (`src/main-spectra2species.js`) pools
+`nrGtCutoff` and filter-eligible compared spectrum counts per category (`datasetACompared` +
 `datasetBCompared`, excluding spectra removed by scan/RT range, intensity, peak-count, or Top-N filters,
 falling back to `min(QC, N)` only for legacy cached JSONs) and writes `<outBasename>_<query>_enrichment.tsv`
 automatically, while the renderer and preload (`src/spectra2species.html`, `src/spectra2species.css`,

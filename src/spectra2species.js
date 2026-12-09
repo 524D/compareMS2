@@ -257,9 +257,18 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
-function formatPValue(val) {
+function formatPValue(val, log10Val) {
     if (!Number.isFinite(val)) {
         return val === Infinity ? 'Inf' : 'NA';
+    }
+    if (val === 0 && Number.isFinite(log10Val) && log10Val < 0) {
+        let exp = Math.floor(log10Val);
+        let mant = Math.pow(10, log10Val - exp);
+        if (mant >= 9.995) {
+            mant = 1.0;
+            exp += 1;
+        }
+        return `${mant.toFixed(2)}e${exp}`;
     }
     if (val < 0.0001 && val > 0) {
         return val.toExponential(2);
@@ -333,9 +342,9 @@ function renderEnrichmentTable(distanceMap) {
             enr ? formatRatio(enr.foldEnrichment) : '…',
             enr ? formatRatio(enr.oddsRatio) : '…',
             enr ? formatRatio(enr.oddsRatioHA) : '…',
-            enr ? formatPValue(enr.pGreater) : '…',
-            enr ? formatPValue(enr.fdrGreater) : '…',
-            enr ? formatPValue(enr.pTwoSided) : '…',
+            enr ? formatPValue(enr.pGreater, enr.log10PGreater) : '…',
+            enr ? formatPValue(enr.fdrGreater, enr.log10FDRGreater) : '…',
+            enr ? formatPValue(enr.pTwoSided, enr.log10PTwoSided) : '…',
         ];
 
         for (const text of cells) {
@@ -416,8 +425,8 @@ function makeEChartsOption(distanceMap, dirName, mzFile1, s2sFile, metric = 'sim
                 if (enr) {
                     lines.push(
                         `Fold Enrichment: ${formatRatio(enr.foldEnrichment)} | Odds Ratio: ${formatRatio(enr.oddsRatio)} (HA: ${formatRatio(enr.oddsRatioHA)})`,
-                        `Fisher p (enrich): ${formatPValue(enr.pGreater)} | BH FDR: ${formatPValue(enr.fdrGreater)}`,
-                        `Fisher p (deplete): ${formatPValue(enr.pLess)} | Two-sided: ${formatPValue(enr.pTwoSided)}`
+                        `Fisher p (enrich): ${formatPValue(enr.pGreater, enr.log10PGreater)} | BH FDR: ${formatPValue(enr.fdrGreater, enr.log10FDRGreater)}`,
+                        `Fisher p (deplete): ${formatPValue(enr.pLess, enr.log10PLess)} | Two-sided: ${formatPValue(enr.pTwoSided, enr.log10PTwoSided)}`
                     );
                 } else {
                     lines.push('Enrichment statistics: calculating...');
