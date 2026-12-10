@@ -349,7 +349,8 @@ function aggregateSpeciesDistances(checkFileName, compareResults, sample2Species
             }
             continue; // Skip this comparison if the check file does not match the sample names
         }
-        const otherFile = (checkFileName === compareResult.sample1 ? compareResult.sample2 : compareResult.sample1);
+        const queryIsA = (checkFileName === compareResult.sample1);
+        const otherFile = (queryIsA ? compareResult.sample2 : compareResult.sample1);
         const otherFileBase = path.basename(otherFile);
         // Check if the sample names are in the sample2Species map
         if (!Object.prototype.hasOwnProperty.call(sample2Species, otherFileBase)) {
@@ -370,21 +371,31 @@ function aggregateSpeciesDistances(checkFileName, compareResults, sample2Species
             };
         }
         const bucket = speciesBuckets[otherSpecie];
-        const matched = Number.isFinite(compareResult.nrGtCutoff) ? Math.max(0, compareResult.nrGtCutoff) : 0;
-        const hasEligibleCounts = Number.isFinite(compareResult.datasetACompared)
-            && Number.isFinite(compareResult.datasetBCompared);
-        let effA;
-        let effB;
-        if (hasEligibleCounts) {
-            effA = Math.max(0, compareResult.datasetACompared);
-            effB = Math.max(0, compareResult.datasetBCompared);
+        const libMatched = queryIsA ? compareResult.datasetBMatched : compareResult.datasetAMatched;
+        const libCompared = queryIsA ? compareResult.datasetBCompared : compareResult.datasetACompared;
+        const hasDirectionalCounts = Number.isFinite(libMatched) && Number.isFinite(libCompared);
+        let matched;
+        let total;
+        if (hasDirectionalCounts) {
+            matched = Math.max(0, libMatched);
+            total = Math.max(Math.max(0, libCompared), matched);
         } else {
-            const qcA = Number.isFinite(compareResult.datasetAQC) ? Math.max(0, compareResult.datasetAQC) : 0;
-            const qcB = Number.isFinite(compareResult.datasetBQC) ? Math.max(0, compareResult.datasetBQC) : 0;
-            effA = (Number.isFinite(topN) && topN > 0) ? Math.min(qcA, topN) : qcA;
-            effB = (Number.isFinite(topN) && topN > 0) ? Math.min(qcB, topN) : qcB;
+            matched = Number.isFinite(compareResult.nrGtCutoff) ? Math.max(0, compareResult.nrGtCutoff) : 0;
+            const hasEligibleCounts = Number.isFinite(compareResult.datasetACompared)
+                && Number.isFinite(compareResult.datasetBCompared);
+            let effA;
+            let effB;
+            if (hasEligibleCounts) {
+                effA = Math.max(0, compareResult.datasetACompared);
+                effB = Math.max(0, compareResult.datasetBCompared);
+            } else {
+                const qcA = Number.isFinite(compareResult.datasetAQC) ? Math.max(0, compareResult.datasetAQC) : 0;
+                const qcB = Number.isFinite(compareResult.datasetBQC) ? Math.max(0, compareResult.datasetBQC) : 0;
+                effA = (Number.isFinite(topN) && topN > 0) ? Math.min(qcA, topN) : qcA;
+                effB = (Number.isFinite(topN) && topN > 0) ? Math.min(qcB, topN) : qcB;
+            }
+            total = Math.max(effA + effB, matched);
         }
-        const total = Math.max(effA + effB, matched);
         const comparisons = Number.isFinite(compareResult.nrComparisons) ? Math.max(0, compareResult.nrComparisons) : 0;
 
         bucket.distances.push(distance);
@@ -397,18 +408,21 @@ function aggregateSpeciesDistances(checkFileName, compareResults, sample2Species
     const averageDistanceMap = [];
     for (const otherSpecie in speciesBuckets) {
         const bucket = speciesBuckets[otherSpecie];
+        const sampleCount = bucket.distances.length;
         const hasInf = bucket.distances.some(v => !Number.isFinite(v));
         const averageDistance = hasInf
             ? Infinity
-            : bucket.distances.reduce((sum, value) => sum + value, 0) / bucket.distances.length;
+            : bucket.distances.reduce((sum, value) => sum + value, 0) / sampleCount;
+        const avgMatched = Math.round(bucket.matched / sampleCount);
+        const avgTotal = Math.max(avgMatched, Math.round(bucket.total / sampleCount));
         averageDistanceMap.push({
             species: otherSpecie,
             distance: averageDistance,
             similarity: distance2Similarity(averageDistance),
-            matched: bucket.matched,
-            total: bucket.total,
+            matched: avgMatched,
+            total: avgTotal,
             comparisons: bucket.comparisons,
-            sampleCount: bucket.distances.length,
+            sampleCount,
         });
     }
 
@@ -443,6 +457,8 @@ function parseCompareMS2JSON(jsonFile) {
         datasetBQC: Number.isFinite(data.datasetBQC) ? data.datasetBQC : 0,
         datasetACompared: Number.isFinite(data.datasetACompared) ? data.datasetACompared : null,
         datasetBCompared: Number.isFinite(data.datasetBCompared) ? data.datasetBCompared : null,
+        datasetAMatched: Number.isFinite(data.datasetAMatched) ? data.datasetAMatched : null,
+        datasetBMatched: Number.isFinite(data.datasetBMatched) ? data.datasetBMatched : null,
     };
 }
 
