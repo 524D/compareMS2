@@ -9,71 +9,11 @@ const { initHeatMap, showHeatMapWindow } = require('./main-heatmap.js');
 const { initS2S, showS2SWindow } = require('./main-spectra2species.js');
 const { getCPUCount } = require('./main-common.js');
 const { initializeParallelization } = require('./parallelization-manager.js');
+const optionConfigModule = require('./options.js');
 const homedir = require('os').homedir();
 
-const defaultOptions = {
-    compareMode: "phyltree",
-    mgfDir: homedir,
-    mzFile1: "",
-    mzFile2: "",
-    maxPrecursorDifference: 2.05,
-    minBasepeakIntensity: 10000,
-    minTotalIonCurrent: 0,
-    maxRTDifference: 60,
-    startRT: 0,
-    endRT: 100000,
-    maxScanNumberDifference: 10000,
-    startScan: 1,
-    endScan: 1000000,
-    cutoff: 0.8,
-    specMetric: 0,
-    scaling: 1.0,
-    noise: 10,
-    metric: 2,
-    qc: 0,
-    topN: -1,
-    s2sFile: "",
-    outBasename: "distance_matrix",
-    avgSpecie: true,
-    outNexus: false,
-    outNewick: false,
-    outMega: false,
-    outMega12: false,
-    impMissing: false,
-    compareOrder: "smallest-largest",
-    keepSettings: true,
-    numberOfCPUs: getCPUCount(), // Default to the number of CPU cores
-}
-
-const optionValidationRules = {
-    compareMode: { values: ["phyltree", "heatmap", "spec-to-species"] },
-    maxPrecursorDifference: { type: "number", min: 0, max: 10 },
-    minBasepeakIntensity: { type: "number", min: 0 },
-    minTotalIonCurrent: { type: "number", min: 0 },
-    maxRTDifference: { type: "number", min: 0, max: 100000 },
-    startRT: { type: "number", min: 0, max: 1000000 },
-    endRT: { type: "number", min: 0, max: 1000000 },
-    maxScanNumberDifference: { type: "integer", min: 0, max: 100000 },
-    startScan: { type: "integer", min: 1, max: 1000000 },
-    endScan: { type: "integer", min: 1, max: 1000000 },
-    cutoff: { type: "number", min: 0, max: 1 },
-    specMetric: { type: "integer", values: [0, 1] },
-    scaling: { type: "number", min: 0, max: 1 },
-    noise: { type: "number", min: 0, max: 10000 },
-    metric: { type: "integer", values: [0, 1, 2] },
-    qc: { type: "integer", values: [0] },
-    topN: { type: "integer", min: -1, max: 1000000 },
-    outBasename: { type: "basename" },
-    compareOrder: {
-        values: ["smallest-largest", "smallest", "largest", "random"]
-    },
-    numberOfCPUs: {
-        type: "integer",
-        min: 1,
-        max: getCPUCount(),
-        additionalValues: [-1]
-    },
-};
+const optionConfig = optionConfigModule.createOptionConfig(homedir, getCPUCount());
+const { defaultOptions, validationRules: optionValidationRules } = optionConfig;
 
 // The filename where options of the last run are stored
 const prevOptionsFn = getUserDataFn();
@@ -228,7 +168,7 @@ ipcMain.on('request-options', (event) => {
     fs.access(prevOptionsFn, fs.constants.F_OK, (err) => {
         if (err) {
             // Load the default options
-            const options = defaultOptions;
+            const options = { ...defaultOptions };
             applyCliArgsToOptions(options);
             updateOptionsToRenderer(options);
         } else {
@@ -580,66 +520,8 @@ function getSampleDirFiles(dir) {
 }
 
 function validateOptions(options) {
-    const source = options && typeof options === "object" && !Array.isArray(options)
-        ? options
-        : {};
-    const validatedOptions = { ...source };
-
-    for (const key in defaultOptions) {
-        if (!Object.prototype.hasOwnProperty.call(source, key)) {
-            validatedOptions[key] = defaultOptions[key];
-            continue;
-        }
-
-        const rule = optionValidationRules[key];
-        const value = source[key];
-
-        if (rule && (rule.type === "number" || rule.type === "integer")) {
-            const normalizedValue = typeof value === "string" && value.trim() !== ""
-                ? Number(value)
-                : value;
-            const isNumeric = typeof normalizedValue === "number" &&
-                Number.isFinite(normalizedValue);
-            const isInteger = rule.type !== "integer" || Number.isInteger(normalizedValue);
-            const isAdditionalValue = rule.additionalValues &&
-                rule.additionalValues.includes(normalizedValue);
-            const isAllowedValue = !rule.values || rule.values.includes(normalizedValue);
-            const isInRange = rule.min === undefined || normalizedValue >= rule.min;
-            const isBelowMaximum = rule.max === undefined || normalizedValue <= rule.max;
-
-            if (isNumeric && isInteger && isAllowedValue &&
-                (isAdditionalValue || (isInRange && isBelowMaximum))) {
-                validatedOptions[key] = normalizedValue;
-            } else {
-                validatedOptions[key] = defaultOptions[key];
-            }
-        } else if (rule && rule.type === "basename") {
-            const isValidBasename = typeof value === "string" &&
-                // Check is value only contains [a-zA-Z0-9._-]
-                /^[a-zA-Z0-9._-]+$/.test(value);
-            validatedOptions[key] = isValidBasename ? value : defaultOptions[key];
-        } else if (rule && rule.values) {
-            validatedOptions[key] = rule.values.includes(value)
-                ? value
-                : defaultOptions[key];
-        } else if (value === null || value === undefined ||
-            typeof value !== typeof defaultOptions[key]) {
-            validatedOptions[key] = defaultOptions[key];
-        } else {
-            validatedOptions[key] = value;
-        }
-    }
-
-    if (validatedOptions.startRT > validatedOptions.endRT) {
-        validatedOptions.startRT = defaultOptions.startRT;
-        validatedOptions.endRT = defaultOptions.endRT;
-    }
-    if (validatedOptions.startScan > validatedOptions.endScan) {
-        validatedOptions.startScan = defaultOptions.startScan;
-        validatedOptions.endScan = defaultOptions.endScan;
-    }
-
-    return validatedOptions;
+    return optionConfigModule.validateOptions(
+        options, defaultOptions, optionValidationRules);
 }
 
 function loadOptionsFromFile(fn, honorKeepSettings, processOpts) {
@@ -663,9 +545,7 @@ function loadOptionsFromFile(fn, honorKeepSettings, processOpts) {
             // If the Keep Settings option is not set, just set the default options
             if (honorKeepSettings && (!options.keepSettings)) {
                 // Reset the options to the default options
-                options = defaultOptions;
-                options.keepSettings = false; // keepSettings should stay false
-
+                options = { ...defaultOptions, keepSettings: false };
             }
             // Read the sample directory files and update fileParam
             getSampleDirFiles(options.mgfDir);
@@ -697,7 +577,7 @@ function updateOptionsToRenderer(options) {
     options.mzFile1 = fileParams.file1;
     options.mzFile2 = fileParams.file2;
     options.s2sFile = fileParams.s2sFile;
-    mainWindow.webContents.send('update-options', options);
+    mainWindow.webContents.send('update-options', options, optionConfig);
 
     // Update the main window items based on the options
     const sampleDir = fileParams.sampleDir;

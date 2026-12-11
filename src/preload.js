@@ -11,7 +11,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     startComparison: (mode, params) => ipcRenderer.send('start-comparison', mode, params),
     // Handle messages from main process
     onSaveOptions: (callback) => ipcRenderer.on('save-options', (_event) => callback()),
-    onUpdateOptions: (callback) => ipcRenderer.on('update-options', (_event, options) => callback(options)),
+    onUpdateOptions: (callback) => ipcRenderer.on(
+        'update-options',
+        (_event, options, optionConfig) => callback(options, optionConfig)
+    ),
     onUpdateMainWindowItems: (callback) => ipcRenderer.on('update-main-window-items', (_event, value) => callback(value)),
     onShowAbout: (callback) => ipcRenderer.on('show-about', (_event) => callback()),
     onSelectedSpeciesFile: (callback) => ipcRenderer.on('selected-speciesfile', (_event, p) => callback(p)),
