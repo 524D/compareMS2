@@ -409,10 +409,10 @@ function aggregateSpeciesDistances(checkFileName, compareResults, sample2Species
     for (const otherSpecie in speciesBuckets) {
         const bucket = speciesBuckets[otherSpecie];
         const sampleCount = bucket.distances.length;
-        const hasInf = bucket.distances.some(v => !Number.isFinite(v));
-        const averageDistance = hasInf
+        const finiteDistances = bucket.distances.filter(Number.isFinite);
+        const averageDistance = finiteDistances.length === 0
             ? Infinity
-            : bucket.distances.reduce((sum, value) => sum + value, 0) / sampleCount;
+            : finiteDistances.reduce((sum, value) => sum + value, 0) / finiteDistances.length;
         const avgMatched = Math.round(bucket.matched / sampleCount);
         const avgTotal = Math.max(avgMatched, Math.round(bucket.total / sampleCount));
         averageDistanceMap.push({

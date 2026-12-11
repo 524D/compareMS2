@@ -194,7 +194,7 @@ categories). Degenerate empty-column tables (`a + c == 0` or `b + d == 0`) are g
 `oddsRatio = oddsRatioHA = 1.0`. Alongside the exact **Odds Ratio** (which can be `Inf` when a category
 has `0` unmatched spectra), the table and TSV export include a Haldane–Anscombe continuity-corrected odds
 ratio (**OR (HA)** / `odds_ratio_ha`, adding `0.5` to all cells when any cell is `0` on non-degenerate
-tables) plus the uncapped `neg_log10_p` column. To eliminate bidirectional double-counting, $K$-fold query
+tables) plus the uncapped `neg_log10_p` column. To eliminate bidirectional double-counting, K-fold query
 pseudo-replication across the library, and multi-replicate overweighting, `src/main-spectra2species.js`
 uses one-directional filter-eligible library-side counts (`datasetBMatched` / `datasetBCompared` when query
 is A, or `datasetAMatched` / `datasetACompared` if reversed, falling back to symmetric `nrGtCutoff` and
