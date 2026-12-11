@@ -45,6 +45,36 @@ const defaultOptions = {
     numberOfCPUs: getCPUCount(), // Default to the number of CPU cores
 }
 
+const optionValidationRules = {
+    compareMode: { values: ["phyltree", "heatmap", "spec-to-species"] },
+    maxPrecursorDifference: { type: "number", min: 0, max: 10 },
+    minBasepeakIntensity: { type: "number", min: 0 },
+    minTotalIonCurrent: { type: "number", min: 0 },
+    maxRTDifference: { type: "number", min: 0, max: 100000 },
+    startRT: { type: "number", min: 0, max: 1000000 },
+    endRT: { type: "number", min: 0, max: 1000000 },
+    maxScanNumberDifference: { type: "integer", min: 0, max: 100000 },
+    startScan: { type: "integer", min: 1, max: 1000000 },
+    endScan: { type: "integer", min: 1, max: 1000000 },
+    cutoff: { type: "number", min: 0, max: 1 },
+    specMetric: { type: "integer", values: [0, 1] },
+    scaling: { type: "number", min: 0, max: 1 },
+    noise: { type: "number", min: 0, max: 10000 },
+    metric: { type: "integer", values: [0, 1, 2] },
+    qc: { type: "integer", values: [0] },
+    topN: { type: "integer", min: -1, max: 1000000 },
+    outBasename: { type: "basename" },
+    compareOrder: {
+        values: ["smallest-largest", "smallest", "largest", "random"]
+    },
+    numberOfCPUs: {
+        type: "integer",
+        min: 1,
+        max: getCPUCount(),
+        additionalValues: [-1]
+    },
+};
+
 // The filename where options of the last run are stored
 const prevOptionsFn = getUserDataFn();
 
@@ -198,8 +228,9 @@ ipcMain.on('request-options', (event) => {
     fs.access(prevOptionsFn, fs.constants.F_OK, (err) => {
         if (err) {
             // Load the default options
-            applyCliArgsToOptions(defaultOptions);
-            updateOptionsToRenderer(defaultOptions);
+            const options = defaultOptions;
+            applyCliArgsToOptions(options);
+            updateOptionsToRenderer(options);
         } else {
             // If the file exists, load the options from the file
             loadOptionsFromFile(prevOptionsFn, true, (options) => {
@@ -282,6 +313,8 @@ ipcMain.on('main-gui-action', (event, action) => {
 })
 
 ipcMain.on('start-comparison', (event, mode, params) => {
+    params = validateOptions(params);
+
     // Initialize parallelization manager with user settings
     if (params.numberOfCPUs && params.numberOfCPUs > 0) {
         initializeParallelization(params.numberOfCPUs);
@@ -546,11 +579,74 @@ function getSampleDirFiles(dir) {
     };
 }
 
+function validateOptions(options) {
+    const source = options && typeof options === "object" && !Array.isArray(options)
+        ? options
+        : {};
+    const validatedOptions = { ...source };
+
+    for (const key in defaultOptions) {
+        if (!Object.prototype.hasOwnProperty.call(source, key)) {
+            validatedOptions[key] = defaultOptions[key];
+            continue;
+        }
+
+        const rule = optionValidationRules[key];
+        const value = source[key];
+
+        if (rule && (rule.type === "number" || rule.type === "integer")) {
+            const normalizedValue = typeof value === "string" && value.trim() !== ""
+                ? Number(value)
+                : value;
+            const isNumeric = typeof normalizedValue === "number" &&
+                Number.isFinite(normalizedValue);
+            const isInteger = rule.type !== "integer" || Number.isInteger(normalizedValue);
+            const isAdditionalValue = rule.additionalValues &&
+                rule.additionalValues.includes(normalizedValue);
+            const isAllowedValue = !rule.values || rule.values.includes(normalizedValue);
+            const isInRange = rule.min === undefined || normalizedValue >= rule.min;
+            const isBelowMaximum = rule.max === undefined || normalizedValue <= rule.max;
+
+            if (isNumeric && isInteger && isAllowedValue &&
+                (isAdditionalValue || (isInRange && isBelowMaximum))) {
+                validatedOptions[key] = normalizedValue;
+            } else {
+                validatedOptions[key] = defaultOptions[key];
+            }
+        } else if (rule && rule.type === "basename") {
+            const isValidBasename = typeof value === "string" &&
+                // Check is value only contains [a-zA-Z0-9._-]
+                /^[a-zA-Z0-9._-]+$/.test(value);
+            validatedOptions[key] = isValidBasename ? value : defaultOptions[key];
+        } else if (rule && rule.values) {
+            validatedOptions[key] = rule.values.includes(value)
+                ? value
+                : defaultOptions[key];
+        } else if (value === null || value === undefined ||
+            typeof value !== typeof defaultOptions[key]) {
+            validatedOptions[key] = defaultOptions[key];
+        } else {
+            validatedOptions[key] = value;
+        }
+    }
+
+    if (validatedOptions.startRT > validatedOptions.endRT) {
+        validatedOptions.startRT = defaultOptions.startRT;
+        validatedOptions.endRT = defaultOptions.endRT;
+    }
+    if (validatedOptions.startScan > validatedOptions.endScan) {
+        validatedOptions.startScan = defaultOptions.startScan;
+        validatedOptions.endScan = defaultOptions.endScan;
+    }
+
+    return validatedOptions;
+}
+
 function loadOptionsFromFile(fn, honorKeepSettings, processOpts) {
     fs.readFile(fn, 'utf-8', (err, data) => {
         if (err) {
             mainWindow.webContents.send('show-alert', 'error', "An error occurred reading the file " + fn + " :" + err.message);
-            saveOptionsToFile(fn, options);
+            saveOptionsToFile(fn, defaultOptions);
             return;
         }
         else {
@@ -559,22 +655,17 @@ function loadOptionsFromFile(fn, honorKeepSettings, processOpts) {
                 options = JSON.parse(data);
             } catch (e) {
                 mainWindow.webContents.send('show-alert', 'error', "An error occurred parsing the options file " + fn + ". The file might be corrupted or not in the correct format.");
-                options = defaultOptions;
+                options = validateOptions(defaultOptions);
                 saveOptionsToFile(fn, options);
                 return;
             }
+            options = validateOptions(options);
             // If the Keep Settings option is not set, just set the default options
             if (honorKeepSettings && (!options.keepSettings)) {
                 // Reset the options to the default options
                 options = defaultOptions;
                 options.keepSettings = false; // keepSettings should stay false
-            }
-            // Check is all options in defaultOptions are present in options
-            for (const key in defaultOptions) {
-                if (!options.hasOwnProperty(key)) {
-                    // If not, set the default value
-                    options[key] = defaultOptions[key];
-                }
+
             }
             // Read the sample directory files and update fileParam
             getSampleDirFiles(options.mgfDir);
@@ -588,6 +679,8 @@ function loadOptionsFromFile(fn, honorKeepSettings, processOpts) {
 }
 
 function saveOptionsToFile(fn, options) {
+    options = validateOptions(options);
+
     // Replace file names with stored paths
     options.mgfDir = fileParams.sampleDir.dir;
     options.mzFile1 = fileParams.file1;
@@ -837,6 +930,7 @@ function parseCommandLineArgs() {
 // updateOptionsToRenderer picks up the correct paths.
 function applyCliArgsToOptions(options) {
     Object.assign(options, cliArgOverrides);
+    Object.assign(options, validateOptions(options));
     if (cliArgOverrides.mgfDir !== undefined) {
         getSampleDirFiles(cliArgOverrides.mgfDir);
         // Check if sample_to_species.txt exists in the mgfDir
