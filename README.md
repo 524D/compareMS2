@@ -114,6 +114,8 @@ yarn make
 For example, the resulting Windows installer can than be found (relative to the compareMS2 main directory) in
 `out\make\squirrel.windows\x64\`.
 
+> **Windows Portable / Network Share Note:** On Windows, Electron/Chromium cannot launch its GUI from an SMB network share (`L:\` — the window hangs with no visible frame). Always copy the installer or extract portable builds onto a **local NTFS drive (`C:\`, e.g. `C:\compareMS2-test\`)** before launching, and ensure `ELECTRON_RUN_AS_NODE` is unset when starting from a developer shell (MGF input data can remain on `L:\`).
+
 ## 3. Using compareMS2
 
 compareMS2 can be used both from the command-line interface (CLI) and through the compareMS2 Graphical User Interface (GUI). This section describes the use of the GUI.
@@ -146,8 +148,17 @@ sample files for the same species. In the comparisons, the results of all sample
 
 The content of the "Sample to species file" must a plain text file. Each line should contain a filename
 and a species name, separated by a TAB character. If the directory with samples contains
-a file with the exact name "spectra_to_species.txt", that file is automatically selected.
-CompareMS also works without "spectra_to_species.txt file". Also, not all species or files that are listed have to be present in the data set.
+a file with the exact name "sample_to_species.txt", that file is automatically selected.
+compareMS2 also works without a "sample_to_species.txt" file, and not all species or files that are listed have to be present in the data set.
+
+On the `dev` branch, sample-to-species parsing is implemented in `src/sample2species.js`
+(`sampleBaseName`, `parseSample2SpeciesContent`, `readSample2Species`) and used by `src/main-spectra2species.js`
+with parity to `compareMS2_to_distance_matrices`: it strips a leading UTF-8 BOM (`\uFEFF`), normalizes
+CRLF/CR/LF endings, collapses trailing or consecutive alignment tabs (`parts.length >= 2` non-empty
+trimmed fields while ignoring extra metadata columns beyond column 2 and rows with empty species names),
+extracts basenames across Windows (`\`) and POSIX (`/`) path prefixes, matches exact basename first with
+case-insensitive fallback, prunes unused mapping entries cleanly without colliding on species names, and
+guards cleared empty/unset paths in `src/main.js` and `src/main-phyltree.js`.
 
 ### 3.2. Phylogenetic tree
 
@@ -174,6 +185,56 @@ In spectra2species mode, a single MGF file is compared to a collection of other 
 indication of the similarity of a sample to other samples, and thus can help to identify the species of
 an unknown sample.
 
+On the `dev` branch, `spectra2species` also computes one-sided and two-sided **Fisher's Exact Test**
+enrichment analysis (`src/enrichment.js`, using a cached log-factorial table with Lanczos `logGamma`
+fallback for large counts, log-space hypergeometric tail summation via running log-sum-exp so
+`-log10(p)` remains uncapped and underflowed `p < 5e-324` values display exact `e-<exp>` scientific
+notation instead of saturating at `300`, and Benjamini-Hochberg step-up FDR adjustment in both linear
+and log10 space) across all library categories (`a` = matched spectra in category, `b` = unmatched
+spectra in category, `c` = matched spectra across other categories, `d` = unmatched spectra across other
+categories). Degenerate empty-column tables (`a + c == 0` or `b + d == 0`) are guarded to neutral
+`oddsRatio = oddsRatioHA = 1.0`. Alongside the exact **Odds Ratio** (which can be `Inf` when a category
+has `0` unmatched spectra), the table and TSV export include a Haldane–Anscombe continuity-corrected odds
+ratio (**OR (HA)** / `odds_ratio_ha`, adding `0.5` to all cells when any cell is `0` on non-degenerate
+tables) plus the uncapped `neg_log10_p` column. To eliminate bidirectional double-counting, K-fold query
+pseudo-replication across the library, and multi-replicate overweighting, `src/main-spectra2species.js`
+uses one-directional filter-eligible library-side counts (`datasetBMatched` / `datasetBCompared` when query
+is A, or `datasetAMatched` / `datasetACompared` if reversed, falling back to symmetric `nrGtCutoff` and
+`datasetACompared + datasetBCompared` or `min(QC, N)` only for legacy cached JSONs) and averages
+`matched`, `total`, and finite distances (`finiteDistances`, returning `Infinity` only when all replicates of a species are unavailable) across multi-replicate species (`sampleCount`) on the same per-file footing, writing `<outBasename>_<query>_enrichment.tsv` automatically alongside two
+traceability audit tables (`<outBasename>_<query>_library_matches.tsv` via `buildLibraryMatchAudit` /
+`libraryMatchesToTSV` and `<outBasename>_<query>_spectra_matches.tsv` via `mergeSpectraMatchesTSV` from
+`src/match-export.js`, combining all MGF spectra-to-spectra matches emitted by `compareMS2 -M` with a
+`used_in_fisher` column flagging which directional hits entered the Fisher 2x2 table). The renderer and
+preload (`src/spectra2species.html`, `src/spectra2species.css`, `src/spectra2species.js`,
+`src/spectra2species-preload.js`) add a metric selector (**Similarity**, **Fisher enrichment (-log10 p)**,
+**Fold enrichment**), enrichment tooltips, an interactive summary table, and download buttons for **Save
+enrichment TSV**, **Save library matches TSV**, and **Save spectra matches TSV**.
+To keep Electron's main process responsive during large library comparisons, `aggregateSpeciesDistances` streams
+similarity updates immediately as comparisons finish while `src/enrichment-runner.js` and
+`src/enrichment-worker.js` execute Fisher's exact test enumerations on a persistent worker thread with
+coalesced intermediate snapshots and a final synchronized enrichment update.
+
+#### 3.3.1 Fisher's Exact Test Counting Model & Traceability
+
+Previously, pooling `nrGtCutoff = sAB + sBA` over `datasetACompared + datasetBCompared` introduced four statistical distortions (while leaving **distance** and **similarity** unaffected):
+1. **~2x Bidirectional double-counting:** Each shared spectrum match increments both `sAB` (`A->B`) and `sBA` (`B->A`), counting one peptide match twice and artificially inflating `-log10(p)`.
+2. **K-fold query pseudo-replication:** The fixed query dataset's spectrum count (`datasetACompared`) was added to every library category row (`K` times across `K` library files), repeating query spectra across both foreground `a + b` and background `c + d`.
+3. **Library-size mixture bias:** Combining a constant query match rate with variable library sizes shifted enrichment odds ratios depending on library size rather than library hit rate.
+4. **Multi-replicate overweighting:** Summing counts across `r` replicates of the same species inflated that species' contingency row relative to single-replicate species with identical similarity.
+
+Switching to **one-directional library-side counts** (`datasetBMatched / datasetBCompared`, or reversed if the query is dataset B) plus **per-species replicate averaging** tests each library file's disjoint spectra once against the query. For example, on the 5-file `heatmap_demo.mgf` demo (`6` query spectra vs `16` disjoint library spectra across 5 files):
+
+| Library File | Similarity | Old Pooled (`A->B` + `B->A`) | New Library-Side (`B->A` only) | Effect |
+| :--- | :---: | :---: | :---: | :--- |
+| `query.mgf` | `0.8750` | `9 / 10` (`OR=4.50`, `p=0.1457`) | `3 / 4` (`OR=3.00`, `p=0.3923`) | Query (`6/6`) no longer inflates library row |
+| `run_A.mgf` | `0.8333` | `8 / 9` (`OR=3.84`, `p=0.1988`) | `2 / 3` (`OR=1.71`, `p=0.6000`) | Same |
+| `run_B.mgf` | `0.8333` | `8 / 9` (`OR=3.84`, `p=0.1988`) | `2 / 3` (`OR=1.71`, `p=0.6000`) | Same |
+| `library.mgf` | `0.7500` | `8 / 10` (`OR=1.76`, `p=0.4114`) | `2 / 4` (`OR=0.71`, `p=0.8077`) | `2/4` (`50%`) < overall `9/16` (`56.25%`) is no longer falsely > 1 |
+| `run_C.mgf` | `0.1667` | `0 / 8` (`p_2sided=4.93e-6`) | `0 / 2` (`p_2sided=0.1750`) | Removes the `6` pseudo-replicated query spectra from `2`-spectrum file |
+
+Every run is fully auditable via the three exported TSVs: `<outBasename>_<query>_spectra_matches.tsv` (`33` directional MGF spectrum hits on this demo, of which `9` `B->A` hits carry `used_in_fisher=yes`), `<outBasename>_<query>_library_matches.tsv` (per-file counts + species 2x2 cells), and `<outBasename>_<query>_enrichment.tsv`. Automated unit, SciPy/R oracle, GUI regression, and real-cohort differential test suites live on the companion `testing-and-pipeline` branch.
+
 ### 3.4 Heatmap
 
 Selecting "Heatmap" and pressing "start" results in a heatmap being generated.
@@ -185,6 +246,8 @@ and other quality measures of the data.
 
 Also, it's possible to generate a heatmap based on two files. In addition the results for a single file, this
 shows the similarity of the two files.
+
+For both **spectra2species** (`src/spectra2species.js`) and **Heatmap** (`src/heatmap.js`), PNG image export renders synchronously on an offscreen ECharts canvas with animations disabled (`animation: false` top-level and per-series) and reads the buffer via `chart.getDataURL({ type: 'png', backgroundColor: '#fff' })`, eliminating the earlier `sleep(500)` mid-animation race so PNG exports match SVG exports identically.
 
 ### 3.5 Configuring compareMS2  
 
@@ -217,7 +280,11 @@ compareMS2 program icon to set these values.
 
 ### 3.6 Calculating distance matrices
 
-Distance matrices are calculated using a separate executable, compareMS2_to_distance_matrices. This can also average the distances for multiple replicates per species for more accurate molecular phylogenetic analysis. For this, a tab-delimited file with filenames and species names are required. If no such file is provided, one is created automatically, using the filenames as sample "species". The distance matrix can currently be saved in the MEGA or Nexus formats. [MEGA](https://www.megasoftware.net/) is recommended for creating trees from compareMS2 results.
+Distance matrices are calculated using a separate executable, compareMS2_to_distance_matrices. This can also average the distances for multiple replicates per species for more accurate molecular phylogenetic analysis. For this, a tab-delimited file with filenames and species names are required. If no such file is provided, one is created automatically, using the filenames as sample "species". When pairwise comparisons yield unavailable (`"INF"` / `null`) distances, `parseDistanceMatrix` (`src/main-phyltree.js`) substitutes a finite fallback (`maxFinite > 0 ? maxFinite * 2 : 1.0`) before UPGMA clustering so missing cells never act as `0` distance. The distance matrix can currently be saved in the MEGA or Nexus formats. [MEGA](https://www.megasoftware.net/) is recommended for creating trees from compareMS2 results.
+
+On the `dev` branch, the bundled Windows x64 binaries under `external_binaries/` were rebuilt from `compareMS2-cmd` using Go (`CGO_ENABLED=0`, `GOOS=windows`, `GOARCH=amd64`, `go build -ldflags="-s -w"`):
+- `external_binaries/compareMS2.exe` (`compareMS2-cmd` commits `f52bb46`, `b4aeafc`, `5f9e489`, `2eb9363`, `bc47b9f`): includes two-pass Top-N `-N` tie/blank-line handling, `-W`/`-R` range exclusion from `PreCheckMGF`/`ReadMGF` storage, empty-dataset `-d 2` `"INF"` guard, `datasetACompared`/`datasetBCompared`/`datasetAMatched`/`datasetBMatched` JSON outputs, and `-M` directional spectrum-to-spectrum match TSV export.
+- `external_binaries/compareMS2_to_distance_matrices.exe` (`compareMS2-cmd` commits `edc4522`, `10485e5`): includes UTF-8 BOM stripping, CRLF/CR/LF normalization, trailing/consecutive tab collapsing, extra-column safety, POSIX/Windows basename extraction, exact-then-lowercase sample-to-species matching, and unavailable (`"INF"`/`?`/`null`) distance support across NEXUS, MEGA, MEGA 12+, and JSON outputs.
 
 ### 3.7 Running compareMS2
 
