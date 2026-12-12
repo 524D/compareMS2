@@ -114,6 +114,8 @@ yarn make
 For example, the resulting Windows installer can than be found (relative to the compareMS2 main directory) in
 `out\make\squirrel.windows\x64\`.
 
+> **Windows Portable / Network Share Note:** On Windows, Electron/Chromium cannot launch its GUI from an SMB network share (`L:\` — the window hangs with no visible frame). Always copy the installer or extract portable builds onto a **local NTFS drive (`C:\`, e.g. `C:\compareMS2-test\`)** before launching, and ensure `ELECTRON_RUN_AS_NODE` is unset when starting from a developer shell (MGF input data can remain on `L:\`).
+
 ## 3. Using compareMS2
 
 compareMS2 can be used both from the command-line interface (CLI) and through the compareMS2 Graphical User Interface (GUI). This section describes the use of the GUI.
@@ -199,8 +201,7 @@ pseudo-replication across the library, and multi-replicate overweighting, `src/m
 uses one-directional filter-eligible library-side counts (`datasetBMatched` / `datasetBCompared` when query
 is A, or `datasetAMatched` / `datasetACompared` if reversed, falling back to symmetric `nrGtCutoff` and
 `datasetACompared + datasetBCompared` or `min(QC, N)` only for legacy cached JSONs) and averages
-`matched` and `total` across multi-replicate species (`sampleCount`) on the same per-file footing as
-averaged `distance`, writing `<outBasename>_<query>_enrichment.tsv` automatically alongside two
+`matched`, `total`, and finite distances (`finiteDistances`, returning `Infinity` only when all replicates of a species are unavailable) across multi-replicate species (`sampleCount`) on the same per-file footing, writing `<outBasename>_<query>_enrichment.tsv` automatically alongside two
 traceability audit tables (`<outBasename>_<query>_library_matches.tsv` via `buildLibraryMatchAudit` /
 `libraryMatchesToTSV` and `<outBasename>_<query>_spectra_matches.tsv` via `mergeSpectraMatchesTSV` from
 `src/match-export.js`, combining all MGF spectra-to-spectra matches emitted by `compareMS2 -M` with a
@@ -213,6 +214,26 @@ To keep Electron's main process responsive during large library comparisons, `ag
 similarity updates immediately as comparisons finish while `src/enrichment-runner.js` and
 `src/enrichment-worker.js` execute Fisher's exact test enumerations on a persistent worker thread with
 coalesced intermediate snapshots and a final synchronized enrichment update.
+
+#### 3.3.1 Fisher's Exact Test Counting Model & Traceability
+
+Previously, pooling `nrGtCutoff = sAB + sBA` over `datasetACompared + datasetBCompared` introduced four statistical distortions (while leaving **distance** and **similarity** unaffected):
+1. **~2x Bidirectional double-counting:** Each shared spectrum match increments both `sAB` (`A->B`) and `sBA` (`B->A`), counting one peptide match twice and artificially inflating `-log10(p)`.
+2. **K-fold query pseudo-replication:** The fixed query dataset's spectrum count (`datasetACompared`) was added to every library category row (`K` times across `K` library files), repeating query spectra across both foreground `a + b` and background `c + d`.
+3. **Library-size mixture bias:** Combining a constant query match rate with variable library sizes shifted enrichment odds ratios depending on library size rather than library hit rate.
+4. **Multi-replicate overweighting:** Summing counts across `r` replicates of the same species inflated that species' contingency row relative to single-replicate species with identical similarity.
+
+Switching to **one-directional library-side counts** (`datasetBMatched / datasetBCompared`, or reversed if the query is dataset B) plus **per-species replicate averaging** tests each library file's disjoint spectra once against the query. For example, on the 5-file `heatmap_demo.mgf` demo (`6` query spectra vs `16` disjoint library spectra across 5 files):
+
+| Library File | Similarity | Old Pooled (`A->B` + `B->A`) | New Library-Side (`B->A` only) | Effect |
+| :--- | :---: | :---: | :---: | :--- |
+| `query.mgf` | `0.8750` | `9 / 10` (`OR=4.50`, `p=0.1457`) | `3 / 4` (`OR=3.00`, `p=0.3923`) | Query (`6/6`) no longer inflates library row |
+| `run_A.mgf` | `0.8333` | `8 / 9` (`OR=3.84`, `p=0.1988`) | `2 / 3` (`OR=1.71`, `p=0.6000`) | Same |
+| `run_B.mgf` | `0.8333` | `8 / 9` (`OR=3.84`, `p=0.1988`) | `2 / 3` (`OR=1.71`, `p=0.6000`) | Same |
+| `library.mgf` | `0.7500` | `8 / 10` (`OR=1.76`, `p=0.4114`) | `2 / 4` (`OR=0.71`, `p=0.8077`) | `2/4` (`50%`) < overall `9/16` (`56.25%`) is no longer falsely > 1 |
+| `run_C.mgf` | `0.1667` | `0 / 8` (`p_2sided=4.93e-6`) | `0 / 2` (`p_2sided=0.1750`) | Removes the `6` pseudo-replicated query spectra from `2`-spectrum file |
+
+Every run is fully auditable via the three exported TSVs: `<outBasename>_<query>_spectra_matches.tsv` (`33` directional MGF spectrum hits on this demo, of which `9` `B->A` hits carry `used_in_fisher=yes`), `<outBasename>_<query>_library_matches.tsv` (per-file counts + species 2x2 cells), and `<outBasename>_<query>_enrichment.tsv`. Automated unit, SciPy/R oracle, GUI regression, and real-cohort differential test suites live on the companion `testing-and-pipeline` branch.
 
 ### 3.4 Heatmap
 
