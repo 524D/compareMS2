@@ -11,8 +11,44 @@ const { getParallelizationManager } = require('./parallelization-manager.js');
 const { computeLibraryEnrichment, enrichmentToTSV } = require('./enrichment.js');
 const { createEnrichmentRunner } = require('./enrichment-runner.js');
 const { readSample2Species } = require('./sample2species.js');
+const {
+    buildLibraryMatchAudit,
+    libraryMatchesToTSV,
+    mergeSpectraMatchesTSV,
+} = require('./match-export.js');
 
 var generalParams = null;
+const windowExportArtifacts = new Map();
+
+function saveExportArtifactDialog(senderWindow, title, defaultFilename, sourcePath, fallbackContent, kindLabel) {
+    const savePath = dialog.showSaveDialogSync(senderWindow, {
+        title,
+        defaultPath: defaultFilename,
+        filters: [
+            { name: 'Tab-separated values', extensions: ['tsv', 'txt'] },
+            { name: 'All Files', extensions: ['*'] }
+        ]
+    });
+    if (!savePath) {
+        return;
+    }
+    try {
+        if (sourcePath && fs.existsSync(sourcePath)) {
+            fs.copyFileSync(sourcePath, savePath);
+        } else if (typeof fallbackContent === 'string') {
+            fs.writeFileSync(savePath, fallbackContent, 'utf8');
+        } else {
+            throw new Error(`${kindLabel} file is not available yet`);
+        }
+        if (senderWindow) {
+            setActivity(senderWindow, `Saved ${kindLabel} to ${path.basename(savePath)}`);
+        }
+    } catch (err) {
+        if (senderWindow) {
+            elog(senderWindow, `Failed saving ${kindLabel}: ${err.message}`);
+        }
+    }
+}
 
 function initS2S(genParams) {
     generalParams = genParams;
@@ -39,6 +75,32 @@ function initS2S(genParams) {
                 }
             }
         }
+    });
+
+    ipcMain.on('export-s2s-library-matches', (event, defaultName) => {
+        const senderWindow = BrowserWindow.fromWebContents(event.sender);
+        const artifacts = senderWindow ? windowExportArtifacts.get(senderWindow.id) : null;
+        saveExportArtifactDialog(
+            senderWindow,
+            'Save library matches audit table',
+            (defaultName || 'spectra2species_library_matches') + '.tsv',
+            artifacts && artifacts.libraryMatchesPath,
+            artifacts && artifacts.libraryMatchesTSV,
+            'library matches table'
+        );
+    });
+
+    ipcMain.on('export-s2s-spectra-matches', (event, defaultName) => {
+        const senderWindow = BrowserWindow.fromWebContents(event.sender);
+        const artifacts = senderWindow ? windowExportArtifacts.get(senderWindow.id) : null;
+        saveExportArtifactDialog(
+            senderWindow,
+            'Save spectra-to-spectra matches table',
+            (defaultName || 'spectra2species_spectra_matches') + '.tsv',
+            artifacts && artifacts.spectraMatchesPath,
+            null,
+            'spectra matches table'
+        );
     });
 }
 
@@ -71,6 +133,7 @@ function showS2SWindow(mainWindow, icon, params) {
         icon: icon,
     });
     s2sWindow.on('closed', () => {
+        windowExportArtifacts.delete(s2sWindow.id);
         cleanupWindowResources(s2sWindow.id);
     });
     s2sWindow.removeMenu();
@@ -175,18 +238,21 @@ async function runS2S(params, window) {
         const cmdArgs = buildCmdArgs(params.mzFile1, sampleFileFull, params);
         // Get the hash name and compare file
         const { _, cmpFileJSON, hashName } = getHashName(cmdArgs, compareDir);
+        const cmpMatchesTSV = path.join(compareDir, hashName + '.matches.tsv');
 
-        // Check if the compare file already exists
-        if (fs.existsSync(cmpFileJSON)) {
+        // Check if both the compare JSON and spectrum matches TSV cache exist
+        if (fs.existsSync(cmpFileJSON) && fs.existsSync(cmpMatchesTSV)) {
             llog(window, 'Compare file already exists: ' + cmpFileJSON, hashName);
-            return { success: true, cmpFileJSON, sampleFile };
+            return { success: true, cmpFileJSON, cmpMatchesTSV, sampleFile };
         }
 
-        // Temporary output filename of compare ms2
+        // Temporary output filenames of compareMS2
         // used to avoid stale incomplete output after interrupt
-        const comparems2tmpJSON = path.join(compareDir, hashName + "-" + window.id + "-" + Date.now() + ".tmp.json");
-        // Append output filename, should not be part of hash
-        const cmdArgsWithOutput = [...cmdArgs, '-J', comparems2tmpJSON];
+        const tmpPrefix = path.join(compareDir, hashName + "-" + window.id + "-" + Date.now());
+        const comparems2tmpJSON = tmpPrefix + ".tmp.json";
+        const comparems2tmpMatches = tmpPrefix + ".tmp.matches.tsv";
+        // Append output filenames, should not be part of hash
+        const cmdArgsWithOutput = [...cmdArgs, '-J', comparems2tmpJSON, '-M', comparems2tmpMatches];
 
         const compareMS2exe = generalParams.compareMS2Exe;
         let cmdStr = compareMS2exe + JSON.stringify(cmdArgsWithOutput);
@@ -232,11 +298,14 @@ async function runS2S(params, window) {
                 throw error;
             }
 
-            // Rename the output file to the final name
+            // Rename output files to final cached names
             if (fs.existsSync(comparems2tmpJSON)) {
                 fs.renameSync(comparems2tmpJSON, cmpFileJSON);
+                if (fs.existsSync(comparems2tmpMatches)) {
+                    fs.renameSync(comparems2tmpMatches, cmpMatchesTSV);
+                }
                 llog(window, 'Compare file created: ' + cmpFileJSON, hashName);
-                return { success: true, cmpFileJSON, sampleFile };
+                return { success: true, cmpFileJSON, cmpMatchesTSV: fs.existsSync(cmpMatchesTSV) ? cmpMatchesTSV : null, sampleFile };
             } else {
                 const err = new Error('Output file not created: ' + cmpFileJSON);
                 elog(window, err.message, hashName);
@@ -251,7 +320,9 @@ async function runS2S(params, window) {
             // Add the compare file to the list of compare files
             cmpFilesJSON.push(result.cmpFileJSON);
             // Append the compare results
-            compareResults.push(parseCompareMS2JSON(result.cmpFileJSON));
+            const parsedResult = parseCompareMS2JSON(result.cmpFileJSON);
+            parsedResult.matchesFile = result.cmpMatchesTSV || null;
+            compareResults.push(parsedResult);
 
             // Create lightweight similarity map immediately and run Fisher enrichment off-thread
             const baseMap = aggregateSpeciesDistances(params.mzFile1, compareResults, sample2Species, window, params.topN);
@@ -307,19 +378,56 @@ async function runS2S(params, window) {
         await enrichmentRunner.terminate().catch(() => {});
     }
 
-    // Automatically write Fisher's exact enrichment table in TSV format
+    // Automatically write Fisher enrichment, library match audit, and spectra-to-spectra match TSVs
     let savedMsg = '';
     if (finalDistanceMap.length > 0) {
         const outBase = (params.outBasename && params.outBasename.trim()) ? params.outBasename.trim() : 'spectra2species';
         const queryStem = path.basename(params.mzFile1, path.extname(params.mzFile1));
         const enrichmentTsvPath = path.join(params.mgfDir, `${outBase}_${queryStem}_enrichment.tsv`);
+        const libraryMatchesTsvPath = path.join(params.mgfDir, `${outBase}_${queryStem}_library_matches.tsv`);
+        const spectraMatchesTsvPath = path.join(params.mgfDir, `${outBase}_${queryStem}_spectra_matches.tsv`);
         try {
             fs.writeFileSync(enrichmentTsvPath, enrichmentToTSV(finalDistanceMap), 'utf8');
             llog(window, 'Enrichment TSV saved to: ' + enrichmentTsvPath);
-            savedMsg = ` (saved ${path.basename(enrichmentTsvPath)})`;
+            savedMsg = ` (saved ${path.basename(enrichmentTsvPath)}`;
         } catch (err) {
             elog(window, 'Failed writing enrichment TSV: ' + err.message);
         }
+
+        const auditRows = buildLibraryMatchAudit(params.mzFile1, compareResults, sample2Species, params.topN);
+        const libraryMatchesTSV = libraryMatchesToTSV(auditRows, finalDistanceMap);
+        try {
+            fs.writeFileSync(libraryMatchesTsvPath, libraryMatchesTSV, 'utf8');
+            llog(window, 'Library matches audit TSV saved to: ' + libraryMatchesTsvPath);
+            savedMsg += savedMsg ? `, ${path.basename(libraryMatchesTsvPath)}` : ` (saved ${path.basename(libraryMatchesTsvPath)}`;
+        } catch (err) {
+            elog(window, 'Failed writing library matches TSV: ' + err.message);
+        }
+
+        let mergeStats = { totalRows: 0, fisherRows: 0, filesMerged: 0 };
+        try {
+            mergeStats = mergeSpectraMatchesTSV(auditRows, spectraMatchesTsvPath);
+            llog(window, `Spectra-to-spectra matches TSV saved to: ${spectraMatchesTsvPath} (${mergeStats.totalRows} rows, ${mergeStats.fisherRows} used in Fisher)`);
+            savedMsg += savedMsg ? `, ${path.basename(spectraMatchesTsvPath)}` : ` (saved ${path.basename(spectraMatchesTsvPath)}`;
+        } catch (err) {
+            elog(window, 'Failed writing spectra matches TSV: ' + err.message);
+        }
+        if (savedMsg) {
+            savedMsg += ')';
+        }
+
+        windowExportArtifacts.set(window.id, {
+            libraryMatchesPath: libraryMatchesTsvPath,
+            spectraMatchesPath: spectraMatchesTsvPath,
+            libraryMatchesTSV,
+        });
+        safeWindowSend(window, 'match-exports-ready', {
+            hasLibraryMatches: auditRows.length > 0,
+            hasSpectraMatches: mergeStats.filesMerged > 0,
+            libraryRows: auditRows.length,
+            spectraRows: mergeStats.totalRows,
+            fisherRows: mergeStats.fisherRows,
+        });
     }
 
     // After all comparisons, send a message to the renderer process to indicate completion

@@ -68,6 +68,26 @@ window.s2sAPI.updateChart((distanceMap, compareDir, mzFile1, s2sFile) => {
     renderCurrentView();
 })
 
+if (typeof window.s2sAPI.onMatchExportsReady === 'function') {
+    window.s2sAPI.onMatchExportsReady((summary) => {
+        const libBtn = document.getElementById('export-library-matches');
+        if (libBtn) {
+            libBtn.disabled = !(summary && summary.hasLibraryMatches);
+        }
+        const specBtn = document.getElementById('export-spectra-matches');
+        if (specBtn) {
+            specBtn.disabled = !(summary && summary.hasSpectraMatches);
+        }
+        const summaryEl = document.getElementById('match-audit-summary');
+        if (summaryEl && summary) {
+            const libRows = Number(summary.libraryRows || 0).toLocaleString();
+            const specRows = Number(summary.spectraRows || 0).toLocaleString();
+            const fisherRows = Number(summary.fisherRows || 0).toLocaleString();
+            summaryEl.textContent = ` \u2014 ${libRows} library comparisons | ${specRows} MGF spectrum matches (${fisherRows} used in Fisher)`;
+        }
+    });
+}
+
 // Handle log messages from the main process
 window.s2sAPI.onLogMessage((message) => {
     message = message.replace(/(?:\r\n|\r|\n)/g, '<br>');
@@ -498,7 +518,27 @@ document.addEventListener("keydown", event => {
 // Switch chart metric when selection changes
 document.getElementById("chart-metric").addEventListener("change", function () {
     renderCurrentView();
-});
+})
+
+if (typeof window.s2sAPI.onMatchExportsReady === 'function') {
+    window.s2sAPI.onMatchExportsReady((summary) => {
+        const libBtn = document.getElementById('export-library-matches');
+        if (libBtn) {
+            libBtn.disabled = !(summary && summary.hasLibraryMatches);
+        }
+        const specBtn = document.getElementById('export-spectra-matches');
+        if (specBtn) {
+            specBtn.disabled = !(summary && summary.hasSpectraMatches);
+        }
+        const summaryEl = document.getElementById('match-audit-summary');
+        if (summaryEl && summary) {
+            const libRows = Number(summary.libraryRows || 0).toLocaleString();
+            const specRows = Number(summary.spectraRows || 0).toLocaleString();
+            const fisherRows = Number(summary.fisherRows || 0).toLocaleString();
+            summaryEl.textContent = ` \u2014 ${libRows} library comparisons | ${specRows} MGF spectrum matches (${fisherRows} used in Fisher)`;
+        }
+    });
+};
 
 // Toggle Fisher's exact enrichment table visibility
 document.getElementById("toggle-enrichment-table").addEventListener("change", function () {
@@ -517,6 +557,28 @@ document.getElementById("export-enrichment").addEventListener("click", function 
     const baseName = "spectra2species_enrichment_" + latestPayload.mzFile1.replace(/\.[^.]+$/, "");
     window.s2sAPI.exportEnrichment(baseName, latestPayload.distanceMap);
 });
+
+const exportLibraryMatchesBtn = document.getElementById("export-library-matches");
+if (exportLibraryMatchesBtn) {
+    exportLibraryMatchesBtn.addEventListener("click", function () {
+        if (!latestPayload || typeof window.s2sAPI.exportLibraryMatches !== "function") {
+            return;
+        }
+        const baseName = "spectra2species_" + latestPayload.mzFile1.replace(/\.[^.]+$/, "") + "_library_matches";
+        window.s2sAPI.exportLibraryMatches(baseName);
+    });
+}
+
+const exportSpectraMatchesBtn = document.getElementById("export-spectra-matches");
+if (exportSpectraMatchesBtn) {
+    exportSpectraMatchesBtn.addEventListener("click", function () {
+        if (!latestPayload || typeof window.s2sAPI.exportSpectraMatches !== "function") {
+            return;
+        }
+        const baseName = "spectra2species_" + latestPayload.mzFile1.replace(/\.[^.]+$/, "") + "_spectra_matches";
+        window.s2sAPI.exportSpectraMatches(baseName);
+    });
+}
 
 // Set color scale when selection changes
 document.getElementById("qscale").addEventListener("change", function () {

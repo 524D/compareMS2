@@ -200,9 +200,15 @@ uses one-directional filter-eligible library-side counts (`datasetBMatched` / `d
 is A, or `datasetAMatched` / `datasetACompared` if reversed, falling back to symmetric `nrGtCutoff` and
 `datasetACompared + datasetBCompared` or `min(QC, N)` only for legacy cached JSONs) and averages
 `matched` and `total` across multi-replicate species (`sampleCount`) on the same per-file footing as
-averaged `distance`, writing `<outBasename>_<query>_enrichment.tsv` automatically, while the renderer and preload (`src/spectra2species.html`, `src/spectra2species.css`,
-`src/spectra2species.js`, `src/spectra2species-preload.js`) add a metric selector (**Similarity**, **Fisher enrichment (-log10 p)**,
-**Fold enrichment**), enrichment tooltips, an interactive summary table, and manual **Save enrichment TSV** export.
+averaged `distance`, writing `<outBasename>_<query>_enrichment.tsv` automatically alongside two
+traceability audit tables (`<outBasename>_<query>_library_matches.tsv` via `buildLibraryMatchAudit` /
+`libraryMatchesToTSV` and `<outBasename>_<query>_spectra_matches.tsv` via `mergeSpectraMatchesTSV` from
+`src/match-export.js`, combining all MGF spectra-to-spectra matches emitted by `compareMS2 -M` with a
+`used_in_fisher` column flagging which directional hits entered the Fisher 2x2 table). The renderer and
+preload (`src/spectra2species.html`, `src/spectra2species.css`, `src/spectra2species.js`,
+`src/spectra2species-preload.js`) add a metric selector (**Similarity**, **Fisher enrichment (-log10 p)**,
+**Fold enrichment**), enrichment tooltips, an interactive summary table, and download buttons for **Save
+enrichment TSV**, **Save library matches TSV**, and **Save spectra matches TSV**.
 To keep Electron's main process responsive during large library comparisons, `aggregateSpeciesDistances` streams
 similarity updates immediately as comparisons finish while `src/enrichment-runner.js` and
 `src/enrichment-worker.js` execute Fisher's exact test enumerations on a persistent worker thread with
@@ -256,7 +262,7 @@ compareMS2 program icon to set these values.
 Distance matrices are calculated using a separate executable, compareMS2_to_distance_matrices. This can also average the distances for multiple replicates per species for more accurate molecular phylogenetic analysis. For this, a tab-delimited file with filenames and species names are required. If no such file is provided, one is created automatically, using the filenames as sample "species". When pairwise comparisons yield unavailable (`"INF"` / `null`) distances, `parseDistanceMatrix` (`src/main-phyltree.js`) substitutes a finite fallback (`maxFinite > 0 ? maxFinite * 2 : 1.0`) before UPGMA clustering so missing cells never act as `0` distance. The distance matrix can currently be saved in the MEGA or Nexus formats. [MEGA](https://www.megasoftware.net/) is recommended for creating trees from compareMS2 results.
 
 On the `dev` branch, the bundled Windows x64 binaries under `external_binaries/` were rebuilt from `compareMS2-cmd` using Go (`CGO_ENABLED=0`, `GOOS=windows`, `GOARCH=amd64`, `go build -ldflags="-s -w"`):
-- `external_binaries/compareMS2.exe` (`compareMS2-cmd` commits `f52bb46`, `b4aeafc`, `5f9e489`, `2eb9363`): includes two-pass Top-N `-N` tie/blank-line handling, `-W`/`-R` range exclusion from `PreCheckMGF`/`ReadMGF` storage, empty-dataset `-d 2` `"INF"` guard, and `datasetACompared`/`datasetBCompared`/`datasetAMatched`/`datasetBMatched` JSON outputs.
+- `external_binaries/compareMS2.exe` (`compareMS2-cmd` commits `f52bb46`, `b4aeafc`, `5f9e489`, `2eb9363`, `bc47b9f`): includes two-pass Top-N `-N` tie/blank-line handling, `-W`/`-R` range exclusion from `PreCheckMGF`/`ReadMGF` storage, empty-dataset `-d 2` `"INF"` guard, `datasetACompared`/`datasetBCompared`/`datasetAMatched`/`datasetBMatched` JSON outputs, and `-M` directional spectrum-to-spectrum match TSV export.
 - `external_binaries/compareMS2_to_distance_matrices.exe` (`compareMS2-cmd` commits `edc4522`, `10485e5`): includes UTF-8 BOM stripping, CRLF/CR/LF normalization, trailing/consecutive tab collapsing, extra-column safety, POSIX/Windows basename extraction, exact-then-lowercase sample-to-species matching, and unavailable (`"INF"`/`?`/`null`) distance support across NEXUS, MEGA, MEGA 12+, and JSON outputs.
 
 ### 3.7 Running compareMS2
