@@ -169,7 +169,7 @@ Selecting "spectra2species" and pressing "start" results in a spectra2species ba
 
 ![compareMS2 spectra2species](./pictures/spectra2species.png)
 
-In spectra2species mode, a single MGF file is compared to a collection of other MFG files. This gives a fast
+In spectra2species mode, a single sample file is compared to a collection of other sample files. This gives a fast
 indication of the similarity of a sample to other samples, and thus can help to identify the species of
 an unknown sample.
 
@@ -205,7 +205,7 @@ command line switches of the underlying [compareMS command line program](https:/
 -n,--noise  *noise threshold*  
 -d,--metric *distance metric (0, 1 or 2)*
 -q,--qc *QC measure*  
-\[MGF directory name\]  
+\[Sample directory name\]  
 \[Filename 1\]  
 \[Filename 2\]
 
