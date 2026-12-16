@@ -10,43 +10,11 @@ const { initS2S, showS2SWindow } = require('./main-spectra2species.js');
 const { getCPUCount, cacheDirName } = require('./main-common.js');
 const { initializeParallelization } = require('./parallelization-manager.js');
 const { initConvert, isSupportedInput, isSampleDirectory, needsConversion, getInputFileFilters } = require('./main-convert.js');
+const optionConfigModule = require('./options.js');
 const homedir = require('os').homedir();
 
-const defaultOptions = {
-    compareMode: "phyltree",
-    mgfDir: homedir,
-    mzFile1: "",
-    mzFile2: "",
-    maxPrecursorDifference: 2.05,
-    minBasepeakIntensity: 10000,
-    minTotalIonCurrent: 0,
-    maxRTDifference: 60,
-    startRT: 0,
-    endRT: 100000,
-    maxScanNumberDifference: 10000,
-    startScan: 1,
-    endScan: 1000000,
-    cutoff: 0.8,
-    specMetric: 0,
-    scaling: 1.0,
-    noise: 10,
-    metric: 2,
-    qc: 0,
-    topN: -1,
-    s2sFile: "",
-    outBasename: "distance_matrix",
-    avgSpecie: true,
-    outNexus: false,
-    outNewick: false,
-    outMega: false,
-    outMega12: false,
-    impMissing: false,
-    compareOrder: "smallest-largest",
-    keepSettings: true,
-    numberOfCPUs: getCPUCount(), // Default to the number of CPU cores
-    resultDir: "", // Empty: use the input directory
-    cacheDir: "", // Empty: use a subdirectory of the result directory
-}
+const optionConfig = optionConfigModule.createOptionConfig(homedir, getCPUCount());
+const { defaultOptions, validationRules: optionValidationRules } = optionConfig;
 
 // Locate msconvert (ProteoWizard) once at startup; it enables non-MGF input files
 const msconvertExe = initConvert();
@@ -216,8 +184,9 @@ ipcMain.on('request-options', (event) => {
     fs.access(prevOptionsFn, fs.constants.F_OK, (err) => {
         if (err) {
             // Load the default options
-            applyCliArgsToOptions(defaultOptions);
-            updateOptionsToRenderer(defaultOptions);
+            const options = { ...defaultOptions };
+            applyCliArgsToOptions(options);
+            updateOptionsToRenderer(options);
         } else {
             // If the file exists, load the options from the file
             loadOptionsFromFile(prevOptionsFn, true, (options) => {
@@ -336,6 +305,8 @@ ipcMain.on('main-gui-action', (event, action) => {
 })
 
 ipcMain.on('start-comparison', (event, mode, params) => {
+    params = validateOptions(params);
+
     // Initialize parallelization manager with user settings
     if (params.numberOfCPUs && params.numberOfCPUs > 0) {
         initializeParallelization(params.numberOfCPUs);
@@ -607,11 +578,16 @@ function getSampleDirFiles(dir) {
     };
 }
 
+function validateOptions(options) {
+    return optionConfigModule.validateOptions(
+        options, defaultOptions, optionValidationRules);
+}
+
 function loadOptionsFromFile(fn, honorKeepSettings, processOpts) {
     fs.readFile(fn, 'utf-8', (err, data) => {
         if (err) {
             mainWindow.webContents.send('show-alert', 'error', "An error occurred reading the file " + fn + " :" + err.message);
-            saveOptionsToFile(fn, options);
+            saveOptionsToFile(fn, defaultOptions);
             return;
         }
         else {
@@ -620,22 +596,15 @@ function loadOptionsFromFile(fn, honorKeepSettings, processOpts) {
                 options = JSON.parse(data);
             } catch (e) {
                 mainWindow.webContents.send('show-alert', 'error', "An error occurred parsing the options file " + fn + ". The file might be corrupted or not in the correct format.");
-                options = defaultOptions;
+                options = validateOptions(defaultOptions);
                 saveOptionsToFile(fn, options);
                 return;
             }
+            options = validateOptions(options);
             // If the Keep Settings option is not set, just set the default options
             if (honorKeepSettings && (!options.keepSettings)) {
                 // Reset the options to the default options
-                options = defaultOptions;
-                options.keepSettings = false; // keepSettings should stay false
-            }
-            // Check is all options in defaultOptions are present in options
-            for (const key in defaultOptions) {
-                if (!options.hasOwnProperty(key)) {
-                    // If not, set the default value
-                    options[key] = defaultOptions[key];
-                }
+                options = { ...defaultOptions, keepSettings: false };
             }
             // Read the sample directory files and update fileParam
             getSampleDirFiles(options.mgfDir);
@@ -651,6 +620,8 @@ function loadOptionsFromFile(fn, honorKeepSettings, processOpts) {
 }
 
 function saveOptionsToFile(fn, options) {
+    options = validateOptions(options);
+
     // Replace file names with stored paths
     options.mgfDir = fileParams.sampleDir.dir;
     options.mzFile1 = fileParams.file1;
@@ -671,7 +642,7 @@ function updateOptionsToRenderer(options) {
     options.s2sFile = fileParams.s2sFile;
     options.resultDir = fileParams.resultDir;
     options.cacheDir = fileParams.cacheDir;
-    mainWindow.webContents.send('update-options', options);
+    mainWindow.webContents.send('update-options', options, optionConfig);
 
     // Update the main window items based on the options
     const sampleDir = fileParams.sampleDir;
@@ -906,6 +877,7 @@ function parseCommandLineArgs() {
 // updateOptionsToRenderer picks up the correct paths.
 function applyCliArgsToOptions(options) {
     Object.assign(options, cliArgOverrides);
+    Object.assign(options, validateOptions(options));
     if (cliArgOverrides.mgfDir !== undefined) {
         getSampleDirFiles(cliArgOverrides.mgfDir);
         // Check if sample_to_species.txt exists in the mgfDir

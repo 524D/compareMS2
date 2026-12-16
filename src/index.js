@@ -5,6 +5,27 @@ const appVersion = searchParams.get('version') || 'unknown';
 const availableCPUs = searchParams.get('availableCPUs') || -1;
 const msconvertPath = searchParams.get('msconvert') || '';
 const sampleDirsSupported = searchParams.get('sampleDirs') === '1';
+let optionConfig = null;
+
+const optionInputIds = {
+    maxPrecursorDifference: "precmassdif",
+    minBasepeakIntensity: "minBasepeakIntensity",
+    minTotalIonCurrent: "minTotalIonCurrent",
+    maxRTDifference: "maxRTDifference",
+    startRT: "startRT",
+    endRT: "endRT",
+    maxScanNumberDifference: "maxscannumberdifference",
+    startScan: "startScan",
+    endScan: "endScan",
+    cutoff: "cutoff",
+    scaling: "scaling",
+    noise: "noise",
+    qc: "qc",
+    topN: "topN",
+    outBasename: "outbasename",
+    numberOfCPUs: "maxCPUs",
+};
+const initializedOptionInputs = new Set();
 
 // Info on number of comparisons and Submit button state
 // for each compare mode
@@ -93,26 +114,71 @@ function setOptions(options) {
     document.getElementById("keepsetting").checked = options.keepSettings;
     document.getElementById("resultdir").value = options.resultDir || "";
     document.getElementById("cachedir").value = options.cacheDir || "";
-    // Show empty field if using default number of CPUs (all available)
     const maxCPUsInput = document.getElementById("maxCPUs");
-    // If numberOfCPUs is -1
-    if (options.numberOfCPUs === -1) {
-        maxCPUsInput.value = "";
-    } else {
-        maxCPUsInput.value = options.numberOfCPUs;
-    }
-    // Set the max attribute to a reasonable upper limit
-    maxCPUsInput.setAttribute("max", availableCPUs > 0 ? availableCPUs : 64);
-    // Update placeholder to show actual CPU count when available
+    maxCPUsInput.value = options.numberOfCPUs === -1
+        ? optionConfig.defaultOptions.numberOfCPUs
+        : options.numberOfCPUs;
     if (availableCPUs > 0) {
-        maxCPUsInput.setAttribute("placeholder", `Auto (${availableCPUs})`);
+        maxCPUsInput.setAttribute("placeholder", `${availableCPUs}`);
     } else {
-        maxCPUsInput.setAttribute("placeholder", "Auto (use all)");
+        maxCPUsInput.setAttribute("placeholder", "CPU count");
+    }
+}
+
+function normalizeOptionInputs() {
+    const inputValues = {};
+    for (const key of Object.keys(optionInputIds)) {
+        inputValues[key] = document.getElementById(optionInputIds[key]).value;
+    }
+
+    const normalizedValues = window.compareMS2Options.validateOptions(
+        inputValues,
+        optionConfig.defaultOptions,
+        optionConfig.validationRules,
+        true
+    );
+    for (const [key, inputId] of Object.entries(optionInputIds)) {
+        document.getElementById(inputId).value = normalizedValues[key];
+    }
+}
+
+function initializeOptionInputs(config) {
+    optionConfig = config;
+
+    for (const [key, inputId] of Object.entries(optionInputIds)) {
+        const input = document.getElementById(inputId);
+        const rule = optionConfig.validationRules[key];
+        input.required = true;
+        if (rule.min !== undefined) {
+            input.min = rule.min;
+        }
+        if (rule.max !== undefined) {
+            input.max = rule.max;
+        }
+        if (rule.step !== undefined) {
+            input.step = rule.step;
+        } else if (rule.type === "number") {
+            input.step = "any";
+        }
+        if (rule.pattern) {
+            input.pattern = rule.pattern;
+        }
+        if (!initializedOptionInputs.has(key)) {
+            input.addEventListener("blur", () => {
+                normalizeOptionInputs();
+            });
+            input.addEventListener("change", () => {
+                normalizeOptionInputs();
+            });
+            initializedOptionInputs.add(key);
+        }
     }
 }
 
 // Get all values set by user
 function getOptions() {
+    normalizeOptionInputs();
+
     var options = {
         compareMode: document.querySelector('input[name="cmpmode"]:checked').value,
         mgfDir: document.getElementById("mgfdir").value,
@@ -121,9 +187,9 @@ function getOptions() {
         maxPrecursorDifference: parseFloat(document.getElementById("precmassdif").value),
         minBasepeakIntensity: parseFloat(document.getElementById("minBasepeakIntensity").value),
         minTotalIonCurrent: parseFloat(document.getElementById("minTotalIonCurrent").value),
-        maxRTDifference: document.getElementById("maxRTDifference").value,
-        startRT: document.getElementById("startRT").value,
-        endRT: document.getElementById("endRT").value,
+        maxRTDifference: parseFloat(document.getElementById("maxRTDifference").value),
+        startRT: parseFloat(document.getElementById("startRT").value),
+        endRT: parseFloat(document.getElementById("endRT").value),
         maxScanNumberDifference: parseFloat(document.getElementById("maxscannumberdifference").value),
         startScan: parseFloat(document.getElementById("startScan").value),
         endScan: parseFloat(document.getElementById("endScan").value),
@@ -144,7 +210,7 @@ function getOptions() {
         impMissing: document.getElementById("impmiss").checked,
         compareOrder: document.getElementById("compare-order").value,
         keepSettings: document.getElementById("keepsetting").checked,
-        numberOfCPUs: parseInt(document.getElementById("maxCPUs").value) || -1, // -1 means use all available CPUs
+        numberOfCPUs: parseInt(document.getElementById("maxCPUs").value),
         resultDir: document.getElementById("resultdir").value,
         cacheDir: document.getElementById("cachedir").value,
     };
@@ -285,7 +351,8 @@ document.getElementById('topAll').addEventListener('change', function () {
     }
     else {
         document.getElementById('topN').style.display = 'block';
-        document.getElementById('topN').value = 1000;
+        document.getElementById('topN').value =
+            optionConfig.validationRules.topN.selectedValue;
     }
 });
 
@@ -310,7 +377,8 @@ window.electronAPI.onSaveOptions(() => {
 // This function handles the update of options from the main process
 // It is called when the main process sends an update for options,
 // such as when the app starts or when options are loaded through the menu
-window.electronAPI.onUpdateOptions((options, mgfInfo) => {
+window.electronAPI.onUpdateOptions((options, receivedOptionConfig) => {
+    initializeOptionInputs(receivedOptionConfig);
     // Update the options in the UI
     setOptions(options);
 });

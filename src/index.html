@@ -127,12 +127,12 @@
     <!-- Tab content -->
     <div id="CompareSettings" class="tabcontent">
         <div><label class="input-label">Maximum precursor mass difference</label>
-            <input class="input-value" type="number" id="precmassdif" min="0" max="10" step=".001"
+            <input class="input-value" type="number" id="precmassdif"
                 title="Maximum difference between precursor masses for which MS2 spectra are compared">
             &nbsp;(<it>m/z</it>)
         </div>
         <div><label class="input-label">Score cutoff:</label>
-            <input class="input-value" type="number" id="cutoff" min="0" max="1" step=".001"
+            <input class="input-value" type="number" id="cutoff"
                 title="Comparison score for spectra to be considered similar">
         </div>
         <div><label class="input-label">Spectrum metric</label>
@@ -151,43 +151,43 @@
                 title="Total ion current below which spectra are excluded">
         </div>
         <div><label class="input-label">Start retention time</label>
-            <input class="input-value" type="number" id="startRT" min="0" max="1000000" step="1"
+            <input class="input-value" type="number" id="startRT"
                 title="Retention time below which spectra are excluded">&nbsp;(s)
         </div>
         <div><label class="input-label">End retention time</label>
-            <input class="input-value" type="number" id="endRT" min="0" max="1000000" step="1"
+            <input class="input-value" type="number" id="endRT"
                 title="Retention time beyond which spectra are excluded">&nbsp;(s)
         </div>
         <div><label class="input-label">Maximum retention time difference</label>
-            <input class="input-value" type="number" id="maxRTDifference" min="0" max="100000" step="1"
+            <input class="input-value" type="number" id="maxRTDifference"
                 title="Only spectra for which the the retention time differs less than this are used for comparison">&nbsp;(s)
         </div>
         <div><label class="input-label">Start scan</label>
-            <input class="input-value" type="number" id="startScan" min="1" max="1000000" step="1"
+            <input class="input-value" type="number" id="startScan"
                 title="Scan number below which spectra are excluded">
         </div>
         <div><label class="input-label">End scan</label>
-            <input class="input-value" type="number" id="endScan" min="1" max="1000000" step="1"
+            <input class="input-value" type="number" id="endScan"
                 title="Scan number beyond which spectra are excluded">
         </div>
         <div><label class="input-label">Maximum scan number difference</label>
-            <input class="input-value" type="number" id="maxscannumberdifference" min="0" max="100000"
+            <input class="input-value" type="number" id="maxscannumberdifference"
                 title="Only spectra for which the scan number differs less than this number are used for comparison">&nbsp;(scans)
         </div>
         <div><label class="input-label">Scaling</label>
-            <input class="input-value" type="number" id="scaling" min="0" max="1" step=".001"
+            <input class="input-value" type="number" id="scaling"
                 title="ScaledIntensity = Intensity ^ Scaling">
         </div>
         <div><label class="input-label">Noise</label>
-            <input class="input-value" type="number" id="noise" min="0" max="10000" step="1"
+            <input class="input-value" type="number" id="noise"
                 title="Peaks with intensity below noise level are removed">
         </div>
         <div hidden><label class="input-label">Version of QC metric</label>
-            <input class="input-value" type="number" id="qc" min="0" max="0" step="1" title="0: QC=number of spectra">
+            <input class="input-value" type="number" id="qc" title="0: QC=number of spectra">
         </div>
         <div><label class="input-label">Compare only the N most intense spectra</label>
             <span id="topInp1"> <input type="checkbox" id="topAll" checked>&nbsp;All </span>
-            <span id="topInp2"> <input class="input-value" type="number" id="topN" min="-1" max="1000000" step="1"
+            <span id="topInp2"> <input class="input-value" type="number" id="topN"
                     title="For this filter, the spectrum intensity is equal to the sum of all peaks in a spectrum.">
             </span>
         </div>
@@ -245,9 +245,9 @@
             </div>
         </div>
         <div><label class="input-label">Maximum number of CPUs to use</label>
-            <input class="input-value" type="number" id="maxCPUs" min="1" max="64" step="1"
-                title="Maximum number of CPU cores to use for parallel processing. Leave empty to use all available cores."
-                placeholder="Auto (use all)">
+            <input class="input-value" type="number" id="maxCPUs"
+                title="Maximum number of CPU cores to use for parallel processing. Defaults to all available cores."
+                placeholder="CPU count">
         </div>
         <div><label class="input-label">Result directory</label>
             <input class="input-value file-path-input" type="text" id="resultdir" spellcheck="false" disabled
@@ -290,6 +290,7 @@
     </div>
     <script src="assets/jquery-3.6.0.min.js"></script>
     <script src="assets/jquery-ui.min.js"></script>
+    <script src="options.js"></script>
     <script src="index.js"></script>
 </body>
 
